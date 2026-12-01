@@ -1,10 +1,7 @@
-# Build, vet and unit-test sysbox-fs on every pull request.
+# Build and unit-test sysbox-fs on every pull request.
 #
-# sysbox-fs can't build on its own: its go.mod replaces the other Sysbox
-# modules with sibling directories (e.g., ../sysbox-ipc), and the FUSE
-# library is a submodule. So this workflow checks out the pull request next
-# to the current heads of those repos, which is the same layout the sysbox
-# superproject uses.
+# The shared setup (sibling repos, Go, protoc) lives in a composite action in
+# the sysbox superproject.
 
 name: ci
 
@@ -45,49 +42,10 @@ jobs:
           ref: ${{ steps.fuse.outputs.sha }}
           path: sysbox-fs/bazil
 
-      # Sibling repos that sysbox-fs's go.mod points at. They are taken at
-      # their default branch, i.e., what the next superproject bump would use.
-      - uses: actions/checkout@v4
+      - uses: rodnymolina/sysbox/.github/actions/sibling-layout@add-ci-action
         with:
-          repository: nestybox/sysbox-ipc
-          path: sysbox-ipc
-      - uses: actions/checkout@v4
-        with:
-          repository: nestybox/sysbox-libs
-          path: sysbox-libs
-      - uses: actions/checkout@v4
-        with:
-          repository: nestybox/sysbox-runc
-          path: sysbox-runc
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: sysbox-fs/go.mod
-          cache-dependency-path: sysbox-fs/go.sum
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libseccomp-dev pkg-config unzip
-
-      # The sysbox-ipc gRPC code is generated at build time. Use the same
-      # protoc version as the Sysbox test and packaging images.
-      - name: Install protoc and its Go plugins
-        run: |
-          curl -sSL -o /tmp/protoc.zip \
-            https://github.com/protocolbuffers/protobuf/releases/download/v3.15.8/protoc-3.15.8-linux-x86_64.zip
-          sudo unzip -q -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*'
-          sudo chmod 755 /usr/local/bin/protoc
-          sudo chmod -R a+rX /usr/local/include/google
-          go install github.com/golang/protobuf/protoc-gen-go@v1.5.4
-          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
-      - name: Generate the sysbox-ipc protobuf code
-        run: |
-          make -C sysbox-ipc/sysboxFsGrpc/sysboxFsProtobuf
-          make -C sysbox-ipc/sysboxMgrGrpc/sysboxMgrProtobuf
+          component: sysbox-fs
+          siblings: sysbox-ipc sysbox-libs sysbox-runc
 
       - name: Build
         working-directory: sysbox-fs
