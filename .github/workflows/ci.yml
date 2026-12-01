@@ -1,0 +1,62 @@
+# Build and unit-test sysbox-fs on every pull request.
+#
+# The shared setup (sibling repos, Go, protoc) lives in a composite action in
+# the sysbox superproject.
+
+name: ci
+
+on:
+  pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      # The pull request under test.
+      - uses: actions/checkout@v4
+        with:
+          path: sysbox-fs
+
+      # The FUSE library is a submodule with a relative URL, which doesn't
+      # resolve in forks. Check out the exact pinned commit instead.
+      - name: Find the pinned FUSE commit
+        id: fuse
+        run: |
+          echo "sha=$(git -C sysbox-fs ls-tree HEAD bazil | awk '{print $3}')" \
+            >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: nestybox/fuse
+          ref: ${{ steps.fuse.outputs.sha }}
+          path: sysbox-fs/bazil
+
+      - uses: rodnymolina/sysbox/.github/actions/sibling-layout@add-ci-action
+        with:
+          component: sysbox-fs
+          siblings: sysbox-ipc sysbox-libs sysbox-runc
+
+      - name: Build
+        working-directory: sysbox-fs
+        env:
+          CGO_ENABLED: "1"
+        run: go build -buildvcs=false -tags "netgo osusergo" ./...
+
+      # Some of the tests create mounts, so they must run as root.
+      - name: Unit tests
+        working-directory: sysbox-fs
+        run: |
+          pkgs=$(go list -buildvcs=false ./... | grep -v vendor)
+          sudo -E env "PATH=$PATH" "HOME=$HOME" \
+            go test -buildvcs=false -timeout 10m $pkgs
